@@ -1,0 +1,23 @@
+You will see three images.
+Image 1 and Image 2 are two versions of the same picture.
+Image 3 shows Image 1 with the region that differs outlined in red.
+The red boxes were drawn by the researchers to show where to look. They are not part
+of either picture and are not the edit. Compare what is inside the boxes in Image 1 and Image 2.
+
+Answer in JSON with exactly these keys:
+1. "real_edit": Is the difference a change to the picture's content? "yes" or "no".
+   Answer "no" for a caption, sticker, watermark, crop, border or color change.
+2. "edited_image": Which version was altered: "1", "2", or "cannot_tell"?
+   Decide from visible traces: edges that do not blend, lighting or shadows that
+   do not match, texture or sharpness that differs from the rest, physically odd
+   objects, leftovers of what was there before.
+   If neither version shows traces, answer "cannot_tell". Do not guess.
+3. "evidence": One sentence naming the trace you relied on.
+4. "looks_ai": Does the edit look made by an AI image tool: "yes", "no", or "cannot_tell"?
+5. "confidence": "high", "medium" or "low".
+6. "picture_type": What kind of picture is this?
+   "photo": a photograph of a real scene or real people.
+   "meme": a meme template, comic, cartoon, or a picture built around large caption text.
+   "screenshot": a capture of a post, chat, app or web page.
+   "other": a poster, painting, illustration, or a film or game still.
+Reply with the JSON object only.
