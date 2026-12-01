@@ -3,18 +3,18 @@
 **How much does social context add to image manipulation detection at posting time?**
 
 Team Mozar: Mohammed Ansari, Lazar Cankovic. Course project (CS176), aiming at a workshop paper.
-Status on 15 November 2026: data collection is running, labels exist for the first month, no model results yet.
+Status on 30 November 2026: the first run (19 communities) is collected and hand-labeled; a second run (111 more communities) is downloading; the judge's prompt is being tuned against the hand labels.
 
 ## Abstract
 
 Detectors of manipulated images look only at pixels, yet the images that matter are posted by accounts with
 histories. We ask how much that history is worth at the moment a post goes up. No existing dataset pairs
 verified manipulation labels with real social context, so we build one from Reddit. We find pairs of images
-where one is a local edit of the other, a vision-language model and a hand check decide which of the two is
+where one is a local edit of the other, a vision-language model proposes and a person decides which of the two is
 the edit, and every post carrying the edited image becomes a positive. These posts are compared with posts
 carrying the unedited original and with ordinary posts of never-before-seen images. Holding out users and
 pictures, we compare two published forensic detectors (FLAME, TruFor), the poster's history alone, and both
-together. Results are not in yet; this repository holds the pipeline, a data sample and the plan.
+together. This repository holds the pipeline, a data sample, the plan and the first results.
 
 ## Why
 
@@ -31,23 +31,35 @@ The full argument, related work and experiment plan are in [docs/proposal.md](do
 
 ![How the dataset and the graph are built](docs/img/fig1_dataset.png)
 
-The counts in the figure are from the first month of data.
+The counts in the figure are from the first month of data. Current counts are under [Progress](#progress).
 
 ### 1. Posts and images
 
 `collect.py posts` pages through the [Arctic Shift](https://arctic-shift.photon-reddit.com) archive for each
-community in `config.py` and saves every post. `collect.py images` downloads each distinct image once. Posts
-flagged as adult are skipped and their images are never downloaded. About 40% of image links are already dead
-when we reach them, because the post was deleted or removed.
+community and saves every post. The communities, the period and every threshold are listed at the top of
+`collect.py`; [docs/communities.md](docs/communities.md) has them as a table with their sizes. There are 130:
+19 chosen by hand for the first run, and 111 added after the first hand labels showed where edits are found
+(political communities, country by country; film and celebrity communities; communities about hoaxes and AI
+images). `collect.py images` downloads each distinct image once. Posts flagged as adult are skipped and their
+images are never downloaded. About 35% of image links can no longer be downloaded when we reach them.
 
 ### 2. Finding pairs
 
 We want two posts that carry the same picture, where one version has been altered.
 
-1. **Look-alikes.** Every image gets a 64-bit perceptual hash. Two images are look-alikes if their hashes
-   differ in at most 10 bits. An image that matches more than ten others is a meme template and is dropped.
-2. **Pixel comparison.** The second image is lined up on the first (ORB keypoints, RANSAC homography), both are
-   blurred slightly, and they are subtracted. The share of pixels that changed decides the kind of pair:
+1. **Look-alikes, found two ways.**
+   - A 64-bit perceptual hash of every image (Zauner, 2010). Two images match if their hashes differ in at most
+     10 bits. This finds re-saves and resizes of the same picture.
+   - A DINOv2 vector of every image (Oquab et al., 2024). Two images match if the cosine similarity of their
+     vectors is 0.85 or more. This also finds crops, screenshots and versions changed over a large area.
+
+   A pair found by either matcher is kept once. An image that matches more than ten others by hash is a meme
+   template and is dropped. The 0.85 threshold was set from the hand labels: exact reposts sit above 0.94,
+   unrelated pictures below 0.32, and two thirds of the pairs a person kept are at 0.85 or above.
+2. **Pixel comparison.** The second image is lined up on the first (ORB key points, Rublee et al., 2011; a
+   homography fitted with RANSAC, Fischler and Bolles, 1981). Only the area both images cover is compared, so a
+   crop is not counted as a change. Both are blurred slightly and subtracted, and the share of pixels that
+   changed decides the kind of pair:
 
 | Kind | Rule | What happens |
 |---|---|---|
@@ -56,124 +68,126 @@ We want two posts that carry the same picture, where one version has been altere
 | Different picture | over 40% changed, or the two cannot be aligned | discarded |
 | **Edit candidate** | anything else | sent to the labeling model |
 
-**Four real pairs from the data.** In each column the two pictures are the two versions, and the red boxes
-are drawn by the pipeline where they differ.
+No AI model is involved in this step; it is arithmetic on pixels.
 
-![Four real pairs](docs/img/fig3_examples.png)
+### 3. Labeling: the model proposes, a person decides
 
-1. **Text on a backdrop.** A news-style photo of a handshake at a summit. One version carries the year and the
-   other does not. Three accounts posted it within 18 hours. Which version is the original is not settled:
-   the labeling model says the year was added, and the version without it was posted last and removed by
-   moderators. The pair is on the hand-check list.
-2. **Object added.** A film still with a top hat put on the man's head. The model named the hat version in
-   both orders.
-3. **Person inserted.** A figure placed in the doorway of a film scene. The model agreed it was an edit but
-   named a different file in each order, so the pair waits for the hand check.
-4. **Picture reworked.** A print of *The Great Wave* with rabbits added along the wave, posted ten hours after
-   the original. The hashes differ in 8 of 64 bits and the images line up on 140 matched points.
-
-### 3. Labeling with a vision-language model
-
-Pixels tell us that two versions differ, not which one is the edit. Posting order does not settle it either:
-in one pair the watermarked copy was posted first and the clean one later.
+Pixels tell us that two versions differ, not whether the difference is a doctored picture, nor which version is
+the edit. Posting order does not settle it either: in one pair the watermarked copy was posted first.
 
 ```mermaid
 flowchart LR
-    P["Edit candidate: version A, version B, outline"] --> O1["Asked with A first"]
-    P --> O2["Asked with B first"]
-    O1 --> V["Qwen3-VL-32B, run locally"]
-    O2 --> V
-    V --> D{"Both say it is a real edit and name the same file?"}
-    D -->|"yes"| L["labeled"]
-    D -->|"both say no"| N["not an edit"]
-    D -->|"anything else"| U["undecided"]
-    L --> H["Hand check, which always wins"]
-    U --> H
+    P["Edit candidate: two versions and the outlined difference"] --> V["Qwen3-VL-32B, run locally, with the criteria in prompts/judge.txt"]
+    V --> Q{"keep?"}
+    Q -->|"yes"| R["Labeling page: a person keeps, rejects or parks each pair, and picks the edited side"]
+    Q -->|"no"| S["A random 300 of these are also shown, to measure what the model misses"]
+    S --> R
+    R --> H["Hand labels"]
+    H --> I["Dataset table: only pairs a person kept are positives"]
+    H --> G["gepa_tune.py: rewrites the criteria until the model agrees with the person more often"]
+    G --> V
 ```
 
-The model answers five questions as JSON: is this a change to the picture's content, which version was
-altered, what visible trace shows it, does it look AI-made, and how confident it is. It sees only the images.
-It never sees dates, usernames, titles or communities. Asking twice with the order swapped catches a model
-that favours whichever image comes first.
+**The model.** It sees the two versions and the outlined difference, never dates, usernames, titles or
+communities. It answers in JSON: what differs, the kind of change (content, text, drawn marks, whole-picture
+treatment, framing, a different photograph), keep or not, and which version was edited. Which version it sees
+first is fixed per pair by a hash, so the edited one comes first about half the time.
 
-For the Great Wave pair, both answers named the rabbit version:
+**The person.** `python collect.py review` writes `data/review/`. Put that folder next to `labeling/server.py`,
+run `python3 labeling/server.py`, and open the page: right arrow keeps a pair, left rejects, up parks it as a
+maybe; the original is on the left and the edited version on the right. The page writes `hand_labels.csv`,
+which goes into `data/labels/`.
 
-> "Image 2 contains numerous white rabbits riding the wave, which are not present in Image 1 and do not blend
-> with the original artwork's style or content."
+**Tuning the criteria.** The first prompt (`prompts/judge_first.txt`) asked "is this a change to the picture's
+content?" in both orders. Against 2,718 hand-labeled pairs it was far too generous: on the held-out test pairs
+it kept 190 that the person rejected for every 19 it got right (precision 0.09, recall 0.50), mostly posters
+with changed text, drawn circles and arrows, censor boxes, colour or sharpness changes, and screenshots.
+`gepa_tune.py` uses GEPA (reflective prompt evolution; Agrawal et al., 2025) to rewrite the criteria: it runs
+a candidate on a few hand-labeled pairs, shows a reflection pass the ones it got wrong with what the model said
+and what the person decided, and keeps the rewrite only if it scores better. No weights are trained. The
+starting point is `prompts/judge_seed.txt`; the result is `prompts/judge.txt`, and the test-set scores of the
+first prompt, the seed and the tuned criteria are written to `results/judge_tuning.csv`.
 
-A person then checks the pairs in `data/pairs/review.html` and writes verdicts in
-`data/labels/hand_check.csv`. `collect.py index` turns the decisions into the dataset table:
+`collect.py index` then builds the dataset table from the hand labels:
 
 | Label | Meaning |
 |---|---|
-| `manipulated` | the post carries the edited version |
-| `authentic_matched` | the post carries the unedited original of a labeled pair |
-| `authentic_fresh` | an ordinary post whose image has no look-alike at all (three per manipulated post) |
+| `manipulated` | the post carries the edited version of a pair a person kept |
+| `authentic_matched` | the post carries the unedited original of such a pair |
+| `authentic_fresh` | an ordinary post from the same community whose image has no look-alike at all (three per manipulated post; memes and screenshots left out) |
 
 ### 4. Building the graph
 
+The graph follows RIFT (Joshi, 2025), a fake-news detector for Reddit that classifies posts with a graph neural
+network. [docs/rift_audit.md](docs/rift_audit.md) checks, part by part, what the thesis does and what we do.
+
 `graph.py histories` fetches what each poster in the dataset did in the 180 days before their post.
-`graph.py graph` writes two plain tables, `nodes.csv` and `links.csv`, which also load into Neo4j as they are.
+`graph.py graph` writes two plain tables, `nodes.csv` and `links.csv`, which also load into Neo4j as they are:
+Post, User and Subreddit nodes joined by `POSTED_BY` and `BELONGS_TO`, as in RIFT, plus our additions, an
+Image node and the links `HAS_IMAGE`, `COMMENTED_ON`, `CROSSPOSTED`, `SAME_AS` (exact repost) and `VARIANT_OF`
+(one is an edit of the other). `VARIANT_OF` has no direction: which side is the edit is the label, and the label
+is never stored in the graph.
 
-The graph follows RIFT (Joshi, 2025): Post, User and Subreddit nodes joined by `POSTED_BY` and
-`BELONGS_TO`. We add an Image node and the links `HAS_IMAGE`, `COMMENTED_ON`, `CROSSPOSTED`, `SAME_AS` (exact
-repost) and `VARIANT_OF` (one is an edit of the other). The bottom panel of the figure at the top shows both.
+`graph.py features` then describes each poster as of the moment they posted, in one flat row per post:
 
-The `VARIANT_OF` link has no direction. Which side is the edit is the label, and the label is never stored in
-the graph.
-
-`graph.py features` then describes each poster as of the moment they posted:
-
-| Feature | Meaning |
+| Columns | Meaning |
 |---|---|
 | `n_posts`, `n_comments`, `posts_per_day`, `days_observed` | how active the account was |
 | `n_subreddits`, `subreddit_entropy` | how widely it spread its activity |
 | `share_image_posts` | how much of its posting was images |
-| `n_prior_pool_posts` | earlier image posts in our communities |
-| `prior_repost_share`, `prior_variant_share` | how often those were reposts, or altered versions, of pictures seen before |
-| `has_history`, `history_capped` | whether a history exists, and whether it hit the 1,000-record cap |
+| `n_prior_pool_posts`, `prior_repost_share`, `prior_variant_share` | earlier image posts in our communities, and how often they were reposts or altered versions of pictures seen before |
+| `g_thread_neighbours`, `g_pagerank`, `g_clustering` | read off the graph: accounts sharing a comment thread, PageRank, clustering |
+| `e0` to `e15` | a 16-number embedding of where the account sits among the others (SVD of the account-by-community-and-thread matrix) |
+
+`graph.py rift` computes RIFT's own post features (text and image embeddings, counts, flair) for the RIFT rows.
 
 Three rules keep the label from leaking into the features:
 
 - Only events before the post's own time are used.
-- Both images of the post's own pair are hidden when its features are computed.
+- Both images of the post's own pair are hidden when its features are computed, and no model sees image links.
 - Cross-validation folds keep every account and every picture on one side of the split.
 
 ### 5. Models
 
-![The three predictors and how they are compared](docs/img/fig2_models.png)
-
 | Model | Sees | How |
 |---|---|---|
-| **M0**, image only | the image | FLAME (ICML 2026) and TruFor (CVPR 2023), used as released, not retrained |
-| **M1**, history only | the poster's history features | logistic regression |
-| **M2**, both | M0 and M1 | `logit p = a * logit(p_M0) + b * logit(p_M1) + c`, so history shifts the detector's odds |
+| **M0**, image only | the image | TruFor (CVPR 2023), used as released. FLAME (ICML 2026) is planned |
+| **M1**, social context only | history columns, graph columns, or both | logistic regression (also compared: decision tree, random forest, XGBoost, tuned in nested grouped folds) |
+| **RIFT's networks** | our graph, or RIFT's own graph and post features | GCN and GraphSAGE with the thesis's settings |
+| **M2**, both | M0 and an M1 score | `logit p = a * logit(p_M0) + b * logit(p_M1) + c`, so social context shifts the detector's odds |
 
-The question is whether M2 beats M0, and how far M1 gets alone. Tree models and a graph neural network
-(GraphSAGE) on the same graph are planned as extra comparisons. Every result is reported next to the same
-model with the history columns shuffled, so extra model capacity is not mistaken for information.
-
-`modeling.ipynb` compares logistic regression, a decision tree, a random forest and XGBoost on the history
-features, each tuned by grid search inside grouped, nested cross-validation with class weights, and holds the
-fusion and the shuffled-history check. The detectors have not been run yet, so M0 and M2 are empty for now.
+The question is whether M2 beats M0, and how far M1 gets alone. Every social model is also run with its columns
+shuffled within each community, so extra model capacity is not mistaken for information. Results are in
+`results/summary.csv`; the notebook ends with a section that explains every step and every result.
 
 ## Repository
 
 ```
-config.py           settings: communities, dates, thresholds, model name
-collect.py          posts, images, pairs, pixel comparison, model labels, dataset table
-graph.py            poster histories, graph tables, features
-utils.py            archive client, image download, account codes
-modeling.ipynb      the models and the checks
-TODO.md             open engineering items
-.claude/skills/mozar-guide/   onboarding guide: cluster access, pipeline, weaknesses, modeling, fusion, papers
+collect.py          the data: communities and settings (at the top), posts, images, pairs, pixel comparison,
+                    model proposals, folder for the labeling page, dataset table
+gepa_tune.py        tunes the judge's criteria against the hand labels with GEPA
+graph.py            poster histories, graph tables, features, RIFT's post features
+detect.py           image-only detector scores (TruFor) for the images in the dataset table
+modeling.ipynb      every model, the checks, and a closing write-up of what was done and why
+utils.py            data paths, archive client, image download, account codes
+labeling/           the labeling page (index.html) and its small local server (server.py)
+prompts/            judge_first.txt (first run), judge_seed.txt (start of tuning), judge.txt (in use)
 jobs/
-  long_run.sh       login node: image downloads, queues the labeling job hourly
-  pairs.sbatch      CPU node: pair finding and pixel comparison
-  judge.sbatch      one H100: the labeling model
-docs/               proposal, design notes, bibliography, progress reports, figures (make_figures.py)
+  collect.sh        login node: posts and images for every community
+  embed.sbatch      one H100: DINOv2 vectors and nearest neighbours
+  pairs.sbatch      CPU: pair finding and pixel comparison
+  judge.sbatch      one H100: the model on the edit candidates, most promising first
+  review.sbatch     CPU: folder for the labeling page
+  tune.sbatch       one H100: GEPA, then the test-set score
+  tag.sbatch        one H100: picture type of the fresh posts
+  detect.sbatch     one H100: the image-only detector
+  rift.sbatch       CPU: RIFT's post features
+  model.sbatch      CPU: runs the notebook
+  steps.sh          login node: embed, pairs, judge and review, one job at a time
+  finish.sh         login node: from hand labels to results, one job at a time
+docs/               proposal, design notes, bibliography, communities table, RIFT audit, figures
 sample_data/        a small real slice of every file below
-results/            score tables and figures
+results/            summary tables
 data/               the real data (not in git)
 ```
 
@@ -183,103 +197,85 @@ Each step reads the previous step's output and writes its own:
 |---|---|---|
 | 1 | `collect.py posts` | `posts/<community>_<from>_<to>.jsonl`, `posts/image_posts.csv` |
 | 2 | `collect.py images` | `images/`, `images/missing.txt` |
-| 3 | `collect.py pairs` | `pairs/hashes.csv`, `pairs/pairs.csv` |
+| 3 | `collect.py embed`, then `pairs` | `pairs/embed/`, `pairs/embed_pairs.csv`, `pairs/hashes.csv`, `pairs/pairs.csv` |
 | 4 | `collect.py diff` | `pairs/diff.csv`, `pairs/outline/` |
-| 5 | `collect.py judge` | `labels/judgments.jsonl`, `labels/decisions.csv` |
-| 6 | `collect.py review`, then the hand check | `pairs/review.html`, `labels/hand_check.csv` |
-| 7 | `collect.py index` | `index.csv` |
-| 8 | `graph.py histories` | `histories/<account code>.jsonl` |
-| 9 | `graph.py graph` | `graph/nodes.csv`, `graph/links.csv` |
-| 10 | `graph.py features` | `features.csv` |
+| 5 | `collect.py judge` | `labels/judge/part_<i>_of_<n>.jsonl` |
+| 6 | `collect.py review`, then the labeling page | `review/`, `labels/hand_labels.csv` |
+| 7 | `gepa_tune.py split`, `optimize`, `test` | `tune/`; also `prompts/judge.txt`, `results/judge_tuning.csv` |
+| 8 | `collect.py fresh`, `tag`, `index` | `labels/fresh_pool.csv`, `labels/fresh_tags.csv`, `index.csv` |
+| 9 | `graph.py histories` | `histories/<account code>.jsonl` |
+| 10 | `graph.py graph` | `graph/nodes.csv`, `graph/links.csv` |
+| 11 | `graph.py features`, `rift` | `features.csv`, `rift.csv` |
+| 12 | `detect.py`, then `modeling.ipynb` | `results/m0_scores.csv`, `results/summary.csv` |
+
+Steps 5 to 7 form a loop: after tuning, step 5 is run again with the new criteria and step 6 shows the person
+only pairs not labeled yet.
 
 **Sample data.** `sample_data/` has the same layout as `data/` and was produced by the same code: 8 posts,
-the Great Wave pair, one exact-repost pair, 6 dataset rows, 5 short histories, and the graph and features
+the Great Wave pair, one exact-repost pair, the dataset rows, 5 short histories, and the graph and features
 built from them. Usernames are removed. In the histories, post identifiers and the names of communities
 outside the study are replaced by placeholders, so the sample shows the format without publishing anyone's
 activity. Only the two images of the example pair are included.
 
 ## Running it
 
+Our cluster allocation is one H100 and about three CPUs, so the jobs ask for 2 CPUs each and the scripts in
+`jobs/` run them one at a time.
+
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-# needs the internet
-python collect.py posts images
+# needs the internet (login node); runs for days on the full list
+nohup jobs/collect.sh &                # python collect.py posts images, six communities at a time
 
-# CPU only
-python collect.py pairs diff review
+# matching, pixel comparison, the judge and the labeling folder, one job at a time
+nohup jobs/steps.sh > logs/steps.log 2>&1 &
+# label on the page in labeling/ and copy hand_labels.csv to data/labels/
 
-# needs a GPU with 80 GB and the model in models/
-sbatch jobs/judge.sbatch              # runs: collect.py judge index review
+# tune the judge's criteria against the hand labels
+python gepa_tune.py split && sbatch jobs/tune.sbatch
 
-# after the hand check; histories need the internet
-python collect.py index
-python graph.py histories graph features
-jupyter lab modeling.ipynb
+# from hand labels to results: fresh posts, dataset table, histories, detector, graph, features, notebook
+nohup jobs/finish.sh > logs/finish.log 2>&1 &
 ```
 
-Every step skips work that is already done, so it can be rerun as more data arrives. For a long collection the
-stages run side by side: `collect.py posts` in the background, `jobs/long_run.sh` for downloads, and
-`sbatch jobs/pairs.sbatch` for pair finding. Set `MOZAR_DATA` to point the code at another data folder.
-
-**Hand check.** Open `data/pairs/review.html` and write one line per pair in `data/labels/hand_check.csv`:
-
-```
-pair_id,verdict
-p00123,B
-```
-
-`A` or `B` names the altered version and `no` means it is not a content edit. A hand verdict always wins over
-the model.
+Every step skips work that is already done, so it can be rerun as more data arrives. Set `MOZAR_DATA` to point
+the code at another data folder and `MOZAR_RESULTS` for the results; `MOZAR_DATA=sample_data` runs the CPU steps
+on the sample in a few seconds.
 
 ## Progress
 
-Snapshot of 15 November 2026, 1:30 pm Pacific.
+Snapshot of 30 November 2026.
 
-**First month, finished** (8 October to 8 November 2026, 15 communities):
+**First run, finished** (19 communities, 1 July 2025 to 8 November 2026):
 
 | Stage | Count |
 |---|---|
-| Posts | 48,924 |
-| Image posts | 29,053 |
-| Images downloaded | 16,078 of 26,287 tried (61%) |
-| Look-alike pairs | 1,260 |
-| of which exact reposts | 1,009 |
-| of which edit candidates | 121 |
-| Labeled by the model in both orders | 16 |
-| Undecided, waiting for the hand check | 59 |
-| Not an edit | 46 |
-| Dataset rows so far | 11 manipulated, 15 matched originals, 33 fresh |
+| Posts | 1,255,150 |
+| Image posts | 759,737 |
+| Images downloaded | 490,389 |
+| Look-alike pairs compared | 102,317 |
+| of which exact reposts | 46,737 |
+| of which edit candidates | 8,564 |
+| First prompt: labeled / undecided / not an edit | 777 / 4,877 / 2,910 |
+| Hand-labeled (every candidate that is not a meme) | 2,718 |
+| Kept by hand / maybe / rejected | 102 (95 different images) / 44 / 2,572 |
+| Dataset table from the hand labels | 95 manipulated, 100 matched originals, 285 fresh |
 
-Most undecided pairs are ones where the model agreed there was an edit but named a different file in each
-order. A person settles those in seconds.
+What the hand labels showed:
 
-**January to October, running now.** The four stages run side by side on the university cluster:
+- **The first prompt was too generous.** Of the 483 non-meme pairs it had labeled, the person kept 61.
+- **Edits are found in political communities.** PoliticalHumor gave 12.8 kept images per 10,000 images
+  collected, shittymoviedetails 4.0 and pics 3.0; aww, food and seven other communities gave none.
 
-```mermaid
-flowchart LR
-    subgraph login["Login node, has internet"]
-        A["1. Fetch posts: 6 of 15 communities done, 242,000 posts"] --> B["2. Download images: 70,000 files, 58 GB"]
-    end
-    subgraph cpu["CPU node"]
-        C["3. Find pairs and compare pixels, repeated as images arrive"]
-    end
-    subgraph gpu["One H100"]
-        D["4. Model labeling, queued once an hour"]
-    end
-    B --> C --> D
-```
+**Second run, started 30 November.** 111 more communities, chosen from a size-up of 236 candidates in the
+archive, about 3 million posts expected. Posts and images are downloading; pair finding, the tuned judge and a
+second round of hand labels follow.
 
-**What we expect a week from now.** These are estimates that assume the first month's rates hold.
-
-| | Expected |
-|---|---|
-| Posts | about 650,000 to 700,000 |
-| Images | about 250,000 |
-| Edit candidates | 1,500 to 2,000 |
-| Edited posts after the hand check | 400 to 600 |
-
-The study needs at least 100 edited posts and is comfortable at 200.
+**Models.** A first comparison ran on 18 November on 5,000 posts labeled by the first prompt (318 manipulated,
+no memes): image only (TruFor) AUROC 0.619, history only 0.600, both 0.660, with overlapping intervals. Those
+labels predate the hand labels, and the histories covered only our own communities, so the numbers are
+preliminary. The comparison will be rerun on the hand-labeled table with full account histories.
 
 ## Ground rules
 
@@ -294,6 +290,10 @@ The study needs at least 100 edited posts and is comfortable at 200.
   Localization* (FLAME). ICML 2026.
 - Guillaro et al. *TruFor: Leveraging All-Round Clues for Trustworthy Image Forgery Detection and
   Localization*. CVPR 2023.
+- Zauner. *Implementation and Benchmarking of Perceptual Image Hash Functions*. Master's thesis, 2010.
+- Oquab et al. *DINOv2: Learning Robust Visual Features without Supervision*. TMLR 2024.
+- Joshi. *RIFT - Reddit Information Falsity Tagger*. Master's project 1550, San José State University, 2025.
+- Agrawal et al. *GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning*. arXiv:2507.19457, 2025.
 - Hamilton, Ying and Leskovec. *Inductive Representation Learning on Large Graphs* (GraphSAGE). NeurIPS 2017.
 
 The full reference list is in [docs/bibliography.md](docs/bibliography.md).

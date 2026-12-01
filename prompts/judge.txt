@@ -1,0 +1,18 @@
+We are collecting doctored pictures: a real photograph, film still or artwork in which someone changed what is depicted. Decide whether this pair is one.
+
+Answer "keep": "yes" only if, inside the outlined regions, the depicted content itself was changed in one version:
+- a face or head was swapped, replaced or reshaped;
+- a person, animal or object was added, removed or replaced;
+- clothing, hair, body or the look of an object was changed (a hat, a wig, makeup, a different outfit, bigger muscles).
+
+Answer "keep": "no" if the difference is any of these, even when it is large:
+- text only: captions, titles, credits, dates, numbers, subtitles, speech bubbles, logos, watermarks, ratings, user-interface elements, or a different language version of a poster;
+- marks drawn on top: circles, arrows, lines, scribbles, stickers, emoji, censor bars, black boxes, or blur and pixelation that hide something;
+- a whole-picture treatment: color, brightness, black-and-white, sharpness, blur, resolution, compression, or AI upscaling and "enhancement" that leave the scene the same;
+- framing: a crop, a border, a missing strip, or a collage with a tile added or removed;
+- two different photographs of the same scene (people moved, a drawer open in one and closed in the other);
+- a screenshot, chat, post, chart or map where the change is to text or interface;
+- you cannot see a clear change in what is depicted.
+If both kinds are present (for example a face swap and a caption), judge by the depicted content: keep it.
+
+Then say which version was altered: "1", "2" or "cannot_tell". The altered version is the one with traces: edges that do not blend, lighting or shadows that do not match, texture or sharpness that differs from the rest, physically odd or out-of-place things, or content that is plainly a joke on the other version. The other version looks like an ordinary picture. Do not default to Image 2: decide from the traces.
