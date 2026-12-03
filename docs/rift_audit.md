@@ -5,6 +5,10 @@ RIFT (Parth Joshi, *RIFT - Reddit Information Falsity Tagger*, master's project 
 with a graph neural network. Our social-context models follow its approach. This page checks, part by part, what
 the thesis does and what our code does. Chapter numbers refer to the thesis.
 
+His code is public (https://github.com/Parth-Joshi-6669/RIFT) and is included unchanged in `rift/original/`. It
+cannot be imported as a module: each script connects to a Neo4j database and starts training as soon as it is
+loaded. Our version of his two networks is `rift/models.py`, adapted with AI assistance and marked as such.
+
 ## Summary
 
 | Part | Follows RIFT? | Why it differs where it does |
@@ -60,10 +64,10 @@ Each embedding is reduced to 16 numbers by PCA, because we have about two thousa
 
 ## Models
 
-| | RIFT | Ours (`modeling.ipynb`, section 6c) |
+| | RIFT | Ours (`rift/models.py`) |
 |---|---|---|
-| GCN | 3 layers of 128, ReLU, dropout 0.3, 500 epochs | The same |
-| GraphSAGE | 3 layers of 64, mean aggregation, batch norm, dropout 0.3, 1,000 epochs, neighbour sampling | The same, over all neighbours (the graph is small enough not to need sampling) |
+| GCN | 3 layers of 128, ReLU, dropout 0.3, 500 epochs | The same, read as three layers in total (see the last section) |
+| GraphSAGE | 3 layers of 64, mean aggregation, batch norm, dropout 0.3, 1,000 epochs, neighbour sampling | The same, read as three layers in total, over all neighbours (the graph is small enough not to need sampling) |
 | Loss and optimiser | Cross-entropy, Adam, learning rate lowered when validation F1 plateaus, gradient clipping at 5 | The same, with class weights in the loss because about one post in twenty is positive |
 | Learning rate | Not stated | 0.01 |
 | Checkpoint | Best by validation F1 | The same |
@@ -77,3 +81,20 @@ Each embedding is reduced to 16 numbers by PCA, because we have about two thousa
 | Reported | GCN 95.26% accuracy, GraphSAGE 96.39% | `results/summary.csv` |
 
 The scores are not comparable with RIFT's: the labels, the negatives and the split all differ, by design.
+
+## His released code against his thesis
+
+Where the two differ, we follow the thesis, because it is the documented method. One row is a reading of the
+thesis rather than a choice: the layer count, which the released code suggests means three hidden layers.
+
+| | Thesis | Released code (`rift/original/Code/gnn_train_*.py`) | Ours |
+|---|---|---|---|
+| GCN layers | "3 layers of 128" | 4 convolutions (3 of 128 and an output layer) | 3 in total (2 of 128 and an output layer): we read the thesis as three layers in total |
+| GraphSAGE layers | "3 layers of 64", batch norm | 4 convolutions (3 of 64 and an output layer), batch norm | 3 in total (2 of 64 and an output layer), batch norm |
+| Post features | BERT text, CLIP image, title-image similarity, counts, flair, encoded IDs | four numbers: upvotes, encoded author, encoded subreddit, title-image similarity | as in the thesis |
+| Epochs | GCN 500, GraphSAGE 1,000 | 1,000 for both | as in the thesis |
+| Learning rate | not stated | 0.005, weight decay 0.0001 | 0.01 |
+| Learning-rate schedule | lowered when validation F1 plateaus | lowered when the training loss plateaus | as in the thesis |
+| Checkpoint | best by validation F1 | the last epoch | as in the thesis |
+| Split | not stated | a random 80/20 split of the posts | 5 grouped folds |
+
