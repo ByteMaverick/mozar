@@ -1,0 +1,3 @@
+[submodule "rift/original"]
+	path = rift/original
+	url = https://github.com/Parth-Joshi-6669/RIFT.git
