@@ -1,10 +1,12 @@
-"""Image-only detector scores for every image in the dataset table (GPU; resumable).
+"""The image-only baseline: a forensic detector's score for every image in the dataset table (GPU; resumable).
 
     python detect.py        -> results/m0_scores.csv   (img, score, map_max, map_mean, shrunk)
 
-The detector is TruFor (Guillaro et al., CVPR 2023), used as released and not retrained. `score` is its image-level
-score between 0 and 1, high meaning manipulated; map_max and map_mean summarize its localization map; shrunk is 1 if
-the image had to be halved to fit the GPU. modeling.ipynb reads `score` as the image-only model M0.
+The detector is TruFor (Guillaro et al., CVPR 2023), used as released and not retrained.
+  score      its image-level score between 0 and 1; high means manipulated. modeling.ipynb reads this column.
+  map_max    the highest value of its localization map (where in the image it thinks the edit is)
+  map_mean   the mean of that map
+  shrunk     1 if the image had to be halved to fit in GPU memory
 
 Setup, once, on a machine with internet: clone https://github.com/grip-unina/TruFor into tools/TruFor and download
 its weights as its README describes (TruFor_train_test/pretrained_models/weights/trufor.pth.tar).
@@ -21,54 +23,66 @@ from torch.nn import functional as F
 from utils import DATA, RESULTS, ROOT, read_csv
 
 TRUFOR = ROOT / "tools" / "TruFor" / "TruFor_train_test"
-RESULTS.mkdir(exist_ok=True)
-OUT = RESULTS / "m0_scores.csv"
-
-imgs = sorted({r["img"] for r in read_csv(DATA / "index.csv")})
-done = {r["img"] for r in read_csv(OUT)} if OUT.exists() else set()
-if not OUT.exists():
-    OUT.write_text("img,score,map_max,map_mean,shrunk\n")
-
-os.chdir(TRUFOR)   # TruFor reads its configuration and weights by relative path
-sys.path.insert(0, str(TRUFOR))
-from lib.config import config, update_config  # noqa: E402
-from lib.utils import get_model  # noqa: E402
-
-update_config(config, Namespace(experiment="trufor_ph3", gpu=0,
-                                opts=["TEST.MODEL_FILE", "pretrained_models/weights/trufor.pth.tar"]))
-ckpt = torch.load(config.TEST.MODEL_FILE, map_location="cuda", weights_only=False)
-model = get_model(config)
-model.load_state_dict(ckpt["state_dict"])
-model = model.cuda().eval()
+SCORES = RESULTS / "m0_scores.csv"
 
 
-def run(im):
-    x = torch.tensor(np.array(im).transpose(2, 0, 1), dtype=torch.float)[None].cuda() / 256.0
+def load_trufor():
+    """TruFor with its released weights, on the GPU."""
+    os.chdir(TRUFOR)   # TruFor reads its configuration and weights by relative path
+    sys.path.insert(0, str(TRUFOR))
+    from lib.config import config, update_config
+    from lib.utils import get_model
+
+    update_config(config, Namespace(experiment="trufor_ph3", gpu=0,
+                                    opts=["TEST.MODEL_FILE", "pretrained_models/weights/trufor.pth.tar"]))
+    checkpoint = torch.load(config.TEST.MODEL_FILE, map_location="cuda", weights_only=False)
+    model = get_model(config)
+    model.load_state_dict(checkpoint["state_dict"])
+    return model.cuda().eval()
+
+
+def score_image(model, image):
+    """TruFor's image-level score, and the highest and mean values of its localization map."""
+    pixels = torch.tensor(np.array(image).transpose(2, 0, 1), dtype=torch.float)[None].cuda() / 256.0
     with torch.no_grad():
-        pred, conf, det, _ = model(x)
-    m = F.softmax(pred[0], dim=0)[1]
-    return torch.sigmoid(det).item(), m.max().item(), m.mean().item()
+        localization, confidence, detection, _ = model(pixels)
+    manipulated_map = F.softmax(localization[0], dim=0)[1]   # per pixel: probability of being edited
+    return torch.sigmoid(detection).item(), manipulated_map.max().item(), manipulated_map.mean().item()
 
 
-for i, name in enumerate(imgs):
-    if name in done:
-        continue
-    try:
-        im = Image.open(DATA / "images" / name).convert("RGB")
-    except Exception as e:
-        print("unreadable", name, e)
-        continue
-    shrunk = 0
-    while True:
+def main():
+    RESULTS.mkdir(exist_ok=True)
+    images = sorted({row["img"] for row in read_csv(DATA / "index.csv")})
+    if SCORES.exists():
+        already_scored = {row["img"] for row in read_csv(SCORES)}
+    else:
+        already_scored = set()
+        SCORES.write_text("img,score,map_max,map_mean,shrunk\n")
+    model = load_trufor()
+
+    for count, name in enumerate(images):
+        if name in already_scored:
+            continue
         try:
-            s, mx, mn = run(im)
-            break
-        except torch.cuda.OutOfMemoryError:
-            torch.cuda.empty_cache()
-            im = im.resize((im.width // 2, im.height // 2), Image.LANCZOS)
-            shrunk = 1
-    with open(OUT, "a") as f:
-        f.write(f"{name},{s:.6f},{mx:.6f},{mn:.6f},{shrunk}\n")
-    if i % 250 == 0:
-        print(i, len(imgs), name, round(s, 3), flush=True)
-print("detector scores written to", OUT)
+            image = Image.open(DATA / "images" / name).convert("RGB")
+        except Exception as error:
+            print("unreadable", name, error)
+            continue
+        shrunk = 0
+        while True:   # a very large image is halved until it fits in GPU memory
+            try:
+                score, map_max, map_mean = score_image(model, image)
+                break
+            except torch.cuda.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                image = image.resize((image.width // 2, image.height // 2), Image.LANCZOS)
+                shrunk = 1
+        with open(SCORES, "a") as file:
+            file.write(f"{name},{score:.6f},{map_max:.6f},{map_mean:.6f},{shrunk}\n")
+        if count % 250 == 0:
+            print(count, len(images), name, round(score, 3), flush=True)
+    print("detector scores written to", SCORES)
+
+
+if __name__ == "__main__":
+    main()

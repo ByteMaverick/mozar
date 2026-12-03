@@ -17,41 +17,64 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LABELS = HERE / "hand_labels.csv"
+LABELS_FILE = HERE / "hand_labels.csv"
 FIELDS = ["pair_id", "verdict", "edited_side", "edited_img", "saved_at"]
-TARGET = 500
+TARGET = 500   # stop once this many different edited images have been kept
+PORT = 8765
 
 
 def load_pairs():
-    """Pairs listed in pairs.js whose pictures have arrived in this folder."""
-    s = (HERE / "pairs.js").read_text()
-    pairs = json.loads(s[s.index("["):s.rindex("]") + 1])
-    return [p for p in pairs if (HERE / p["folder"] / f"{p['id']}_a_clean.jpg").exists()
-            and (HERE / p["folder"] / f"{p['id']}_b_clean.jpg").exists()]
+    """The pairs listed in pairs.js whose two pictures are in this folder."""
+    text = (HERE / "pairs.js").read_text()
+    pairs = json.loads(text[text.index("["):text.rindex("]") + 1])
+    ready = []
+    for pair in pairs:
+        picture_a = HERE / pair["folder"] / f"{pair['id']}_a_clean.jpg"
+        picture_b = HERE / pair["folder"] / f"{pair['id']}_b_clean.jpg"
+        if picture_a.exists() and picture_b.exists():
+            ready.append(pair)
+    return ready
 
 
-labels = {}
-if LABELS.exists():
-    with open(LABELS, newline="") as f:
-        labels = {r["pair_id"]: r for r in csv.DictReader(f)}
+def load_labels():
+    """pair_id -> the decision saved earlier, if any."""
+    if not LABELS_FILE.exists():
+        return {}
+    with open(LABELS_FILE, newline="") as file:
+        return {row["pair_id"]: row for row in csv.DictReader(file)}
 
 
-def save():
-    tmp = LABELS.with_suffix(".tmp")
-    with open(tmp, "w", newline="") as f:
-        w = csv.DictWriter(f, FIELDS)
-        w.writeheader()
-        w.writerows(labels.values())
-    os.replace(tmp, LABELS)
+def save_labels():
+    """Write every decision to hand_labels.csv. The file is replaced only once it is complete."""
+    partial_file = LABELS_FILE.with_suffix(".tmp")
+    with open(partial_file, "w", newline="") as file:
+        writer = csv.DictWriter(file, FIELDS)
+        writer.writeheader()
+        writer.writerows(labels.values())
+    os.replace(partial_file, LABELS_FILE)
+
+
+def is_valid(pair_id, verdict, side, image):
+    """A decision from the page is saved only if every field has an expected value."""
+    return bool(re.fullmatch(r"p\d+", str(pair_id))
+                and verdict in ("keep", "reject", "maybe", "")   # "" means the decision was undone
+                and side in ("A", "B", "")
+                and re.fullmatch(r"[A-Za-z0-9.]{0,60}", str(image))
+                and (verdict != "keep" or (side and image)))       # a kept pair must say which side was edited
+
+
+labels = load_labels()
 
 
 class Handler(SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+    """Serves the page and its pictures, sends the current state, and saves each decision."""
 
-    def _json(self, obj, code=200):
-        body = json.dumps(obj).encode()
-        self.send_response(code)
+    def log_message(self, *args):
+        pass   # keep the terminal quiet
+
+    def send_json(self, content, status=200):
+        body = json.dumps(content).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -60,33 +83,31 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.split("?")[0] == "/state":
-            return self._json({"target": TARGET, "pairs": load_pairs(),
-                               "labels": {k: {"verdict": v["verdict"], "side": v["edited_side"]} for k, v in labels.items()}})
+            saved = {pair_id: {"verdict": row["verdict"], "side": row["edited_side"]} for pair_id, row in labels.items()}
+            return self.send_json({"target": TARGET, "pairs": load_pairs(), "labels": saved})
         super().do_GET()
 
     def do_POST(self):
         if self.path != "/label":
-            return self._json({"error": "unknown"}, 404)
+            return self.send_json({"error": "unknown"}, 404)
         try:
-            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            pid, verdict, side, img = d["id"], d["verdict"], d.get("side", ""), d.get("img", "")
+            decision = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            pair_id, verdict = decision["id"], decision["verdict"]
+            side, image = decision.get("side", ""), decision.get("img", "")
         except (ValueError, KeyError, TypeError):
-            return self._json({"error": "bad request"}, 400)
-        ok = (re.fullmatch(r"p\d+", str(pid)) and verdict in ("keep", "reject", "maybe", "")
-              and side in ("A", "B", "") and re.fullmatch(r"[A-Za-z0-9.]{0,60}", str(img))
-              and (verdict != "keep" or (side and img)))
-        if not ok:
-            return self._json({"error": "bad value"}, 400)
+            return self.send_json({"error": "bad request"}, 400)
+        if not is_valid(pair_id, verdict, side, image):
+            return self.send_json({"error": "bad value"}, 400)
         if verdict:
-            keep = verdict == "keep"
-            labels[pid] = {"pair_id": pid, "verdict": verdict, "edited_side": side if keep else "",
-                           "edited_img": img if keep else "", "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            kept = verdict == "keep"
+            labels[pair_id] = {"pair_id": pair_id, "verdict": verdict, "edited_side": side if kept else "",
+                               "edited_img": image if kept else "", "saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
         else:
-            labels.pop(pid, None)
-        save()
-        self._json({"saved": len(labels)})
+            labels.pop(pair_id, None)
+        save_labels()
+        self.send_json({"saved": len(labels)})
 
 
 if __name__ == "__main__":
-    print(f"Labeling page: http://127.0.0.1:8765   ({len(labels)} decisions loaded, {len(load_pairs())} pairs ready)")
-    ThreadingHTTPServer(("127.0.0.1", 8765), partial(Handler, directory=str(HERE))).serve_forever()
+    print(f"Labeling page: http://127.0.0.1:{PORT}   ({len(labels)} decisions loaded, {len(load_pairs())} pairs ready)")
+    ThreadingHTTPServer(("127.0.0.1", PORT), partial(Handler, directory=str(HERE))).serve_forever()
