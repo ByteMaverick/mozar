@@ -1,0 +1,16 @@
+model,AUROC,low,high,avg_precision
+Image only (TruFor),0.685,0.627,0.742,
+History (logistic regression),0.596,0.533,0.655,0.137
+History (decision tree),0.549,0.485,0.614,0.139
+History (random forest),0.541,0.478,0.606,0.122
+History (XGBoost),0.523,0.460,0.585,0.113
+Graph,0.623,0.566,0.676,0.145
+History + graph,0.651,0.596,0.702,0.175
+"GCN, our graph (small: 2 layers of 32, 150 epochs)",0.554,0.496,0.617,0.118
+"GCN, RIFT's inputs incl. upvotes, comments and IDs",0.726,0.670,0.781,0.279
+"GCN, RIFT's inputs known at posting",0.704,0.650,0.760,0.245
+Image + history,0.694,0.637,0.746,
+Image + history + graph,0.705,0.649,0.761,
+"Image + GCN, our graph",0.675,0.620,0.732,
+History shuffled within community (check),0.498,,,
+Graph shuffled within community (check),0.441,,,

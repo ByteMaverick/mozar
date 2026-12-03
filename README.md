@@ -272,10 +272,24 @@ What the hand labels showed:
 archive, about 3 million posts expected. Posts and images are downloading; pair finding, the tuned judge and a
 second round of hand labels follow.
 
-**Models.** A first comparison ran on 18 November on 5,000 posts labeled by the first prompt (318 manipulated,
-no memes): image only (TruFor) AUROC 0.619, history only 0.600, both 0.660, with overlapping intervals. Those
-labels predate the hand labels, and the histories covered only our own communities, so the numbers are
-preliminary. The comparison will be rerun on the hand-labeled table with full account histories.
+**Models: final class run, 1 December.** 1,986 hand-labeled posts from 1,971 accounts: 99 manipulated, 105 matched
+originals and 1,782 ordinary posts from the same communities (about 1 in 20 manipulated). AUROC with 95% intervals:
+
+| Model | AUROC |
+|---|---|
+| Image only (TruFor) | 0.690 (0.632 to 0.750) |
+| History | 0.628 (0.576 to 0.679) |
+| Graph | 0.606 (0.548 to 0.657) |
+| History + graph | 0.646 (0.592 to 0.698) |
+| GCN / GraphSAGE, our graph (RIFT's settings) | 0.572 / 0.559 |
+| GCN / GraphSAGE, RIFT's graph and inputs | 0.693 / 0.657 |
+| Image + history + graph | 0.712 (0.655 to 0.767) |
+
+Social context alone is above chance and falls to chance when shuffled within communities (0.466 for history,
+0.424 for the graph columns). Added to TruFor it moves the score from 0.690 to 0.712, inside the uncertainty.
+RIFT's inputs score higher because they include image and title embeddings. The full table is in
+`results/summary.csv`; `results/explainer.md` (also the last section of the notebook) explains every step. The
+first, smaller run is in `results/2026-11-30_896posts/`.
 
 ## Ground rules
 
