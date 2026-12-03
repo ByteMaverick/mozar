@@ -13,24 +13,23 @@ from, so a model can read the label from metadata. Our labels come from the imag
 
 ## The pipeline, step by step
 
-All code is in `collect.py` (steps 1 to 7) and `graph.py` (steps 8 to 10). Settings are in `config.py`.
-Every step reads the previous step's files, writes its own under `data/`, and skips work already done, so any
-step can be rerun as more data arrives.
+Code: `collect.py` (the data), `detect.py` (the image detector), `graph.py` (histories, graph, features) and
+`modeling.ipynb` (the models). Every step reads the previous step's files, writes its own under `data/`, and
+skips work already done, so any step can be rerun as more data arrives. `jobs/` runs them on the cluster.
 
-| Step | Command | What it does | Output |
-|---|---|---|---|
-| 1 | `collect.py posts` | Asks the Arctic Shift archive of Reddit for every post in each of the 15 subreddits between two dates, 100 per request, oldest first. | `posts/<sub>_<from>_<to>.jsonl` (raw, holds usernames) |
-| 2 | `collect.py images` | Keeps posts with an image (first image of a gallery), skips adult posts, replaces usernames with account codes, downloads each distinct image once from Reddit's image server. Dead links go to `missing.txt`. | `posts/image_posts.csv`, `images/` |
-| 3 | `collect.py pairs` | A 64-bit perceptual hash per image. Two images are a look-alike pair if at most 10 bits differ. Near-blank images are skipped; an image matching more than 10 others is treated as a template and dropped. Pair numbers never change between runs. | `pairs/hashes.csv`, `pairs/pairs.csv` |
-| 4 | `collect.py diff` | Lines the two images up (ORB keypoints, RANSAC homography), blurs, subtracts, thresholds. Under 0.5% changed is an exact repost; over 40% or not alignable is a different picture; a band at the top or bottom is a caption; anything else is an **edit candidate**, outlined in red on both images. | `pairs/diff.csv`, `pairs/outline/` |
-| 5 | `collect.py judge` | On one H100, Qwen3-VL-32B sees each candidate twice with the order swapped and answers six questions: real edit? which version? what trace? AI-made? confidence? what kind of picture (photo, meme, screenshot, other)? A pair is **labeled** only if both answers say "real edit" and name the same file. | `labels/judgments.jsonl`, `labels/decisions.csv` |
-| 6 | `collect.py review`, then a person | A review page shows every candidate. A person writes `A`, `B` or `no` per pair in `labels/hand_check.csv`. A hand verdict always beats the model. | `pairs/review.html`, `labels/hand_check.csv` |
-| 7 | `collect.py index` | One row per post: `manipulated` (carries the edit), `authentic_matched` (carries the original of a labeled pair), `authentic_fresh` (an image with no look-alike, three per manipulated post). | `index.csv` |
-| 8 | `graph.py histories` | For each account in the index, its posts and comments in the 180 days before its post, from the archive. Usernames are not stored. | `histories/<account code>.jsonl` |
-| 9 | `graph.py graph` | The graph as two tables (below). | `graph/nodes.csv`, `graph/links.csv` |
-| 10 | `graph.py features` | One row of history numbers per post, as of its posting time, with its own pair hidden. | `features.csv` |
-
-`docs/img/fig1_dataset.png` draws steps 1 to 9 with the one-month counts.
+| Step | Command | What it does |
+|---|---|---|
+| 1 | `collect.py posts` | Every post of each community in `COMMUNITIES` for the window, from the Arctic Shift archive |
+| 2 | `collect.py images` | Each distinct image once; adult posts skipped; usernames replaced by account codes |
+| 3 | `collect.py embed` (GPU) | A DINOv2 vector per image and each image's closest other images |
+| 4 | `collect.py pairs` | Look-alike pairs: perceptual hash (at most 10 of 64 bits differ) plus DINOv2 matches (cosine at least 0.85); meme templates dropped |
+| 5 | `collect.py diff` | Lines each pair up (ORB, RANSAC) and sorts it: repost, caption, unrelated, or edit candidate (outlined in red) |
+| 6 | `collect.py judge` (GPU) | Qwen3-VL-32B proposes which candidates are doctored and which side was edited |
+| 7 | `collect.py review`, then `labeling/` | A person keeps, rejects or parks each pair on the swipe page |
+| 8 | `collect.py fresh`, `tag` (GPU), `index` | Ordinary posts from the same communities (no memes or screenshots), then the dataset table |
+| 9 | `detect.py` (GPU) | TruFor's score for every image in the table |
+| 10 | `graph.py histories`, `graph`, `features`, `rift` | 180-day histories, the graph tables, the history and graph-position features, RIFT's post features |
+| 11 | `modeling.ipynb` | Every model on the same grouped folds; writes `results/summary.csv` |
 
 ## The graph
 
@@ -77,7 +76,7 @@ rule for the paper.
 
 | Model | Sees | How |
 |---|---|---|
-| M0 | the image | FLAME and TruFor, used as released, not retrained; score recalibrated on Reddit images |
+| M0 | the image | TruFor, used as released, not retrained; score recalibrated on Reddit images (FLAME not run yet) |
 | M1 | the poster's history | logistic regression (fixed in advance); trees and XGBoost as comparisons |
 | M2 | both | `logit p = a * logit(p_M0) + b * logit(p_M1) + c`; stacking as an exploratory alternative |
 
