@@ -14,6 +14,43 @@ manipulated images apart, on its own and together with a forensic detector.
 
 No existing dataset joins verified image edits with the accounts that posted them, so we built one from Reddit.
 
+## Corrected results (4 December 2026)
+
+The same 1,986 posts, rerun with the corrected protocol from the leakage fix: nine posting-time history features
+(the variant column is dropped), folds that also keep related images together, calibration and fusion fitted inside
+the training folds only, and a grouped paired bootstrap. Run on the SJSU HPC with one CPU.
+
+**Strict evaluation** (`cv_work/cv_eval.py`, nested grouped cross-validation; [summary](results/strict_cv/summary.csv),
+[paired bootstrap](results/strict_cv/paired_bootstrap.csv), [ROC](results/strict_cv/roc.png),
+[precision-recall](results/strict_cv/pr.png)):
+
+| Model | AUROC | AP |
+|---|---|---|
+| TruFor, raw | 0.696 | 0.191 |
+| FLAME, raw | 0.502 | 0.049 |
+| TruFor, calibrated | 0.695 | 0.157 |
+| FLAME, calibrated | 0.419 | 0.041 |
+| Account history | 0.587 | 0.063 |
+| TruFor + history | 0.701 | 0.150 |
+| FLAME + history | 0.579 | 0.059 |
+| TruFor + FLAME | 0.699 | 0.170 |
+| TruFor + FLAME + history | 0.706 | 0.149 |
+
+| Adding account history to | Change in AUROC (95% interval) | Change in AP (95% interval) |
+|---|---|---|
+| TruFor | +0.006 (−0.006 to 0.018) | −0.006 (−0.032 to 0.022) |
+| FLAME | +0.160 (0.075 to 0.242) | +0.018 (0.005 to 0.033) |
+| TruFor + FLAME | +0.007 (−0.005 to 0.018) | −0.021 (−0.064 to 0.022) |
+
+**Modeling notebook, posting-time models** ([summary](results/notebook_corrected/summary.csv),
+[executed notebook](results/modeling_corrected_history_only.ipynb)): TruFor 0.696 (0.634 to 0.758), account history
+0.595 (0.539 to 0.648), TruFor + history 0.707 (0.646 to 0.767).
+
+**What changed.** Account history alone still ranks manipulated posts above chance, but more weakly than before
+(0.587 to 0.595, against 0.628). Under the stricter protocol, adding it to TruFor no longer gives a gain that the
+paired interval separates from zero (+0.006). FLAME stays near or below chance. The retrospective graph, GCN,
+GraphSAGE and RIFT baselines are rerun separately (`results/modeling_corrected_run.ipynb`, added when that run ends).
+
 ## Historical results (class run, 1 December 2026)
 
 **These are archived, not corrected results.** The old fusion procedure and retrospective graph features cannot support the original posting-time conclusions without rerunning the evaluation.
