@@ -9,7 +9,7 @@ Run one step at a time:   python graph.py histories | graph | features | rift
                            numbers about where the account sits in the graph
     rift        GPU or CPU RIFT's post features (text and image embeddings, counts, flair), for the RIFT baseline
 
-Nothing after a post's own posting time is ever used for that post, except in the `rift` step, which says so.
+Global graph and RIFT features are retrospective; history features use strictly earlier records.
 The input is data/index.csv from collect.py.
 """
 import json
@@ -267,19 +267,10 @@ def entropy(counts):
 def features():
     """data/features.csv: one row per post in the table, describing its account as of the posting time.
 
-    The ten history numbers use only what happened before the post, and the post's own pair of images is hidden,
-    so a post cannot see its own label. The graph-position numbers come from graph_position().
+    History uses earlier records without target-pair-dependent exclusions.
+    Graph-position columns remain available for retrospective experiments only.
     """
     index = read_csv(DATA / "index.csv")
-    pairs = {row["pair_id"]: row for row in read_csv(PAIRS / "diff.csv")}
-
-    # image -> the images that are the same picture or an altered version of it (from the pixel comparison)
-    related_images = {}
-    for pair in pairs.values():
-        if pair["kind"] in ("repost", "edit"):
-            related_images.setdefault(pair["img_a"], set()).add((pair["img_b"], pair["kind"]))
-            related_images.setdefault(pair["img_b"], set()).add((pair["img_a"], pair["kind"]))
-
     # One pass over all image posts: when each image file was first posted, and the image posts of our accounts.
     first_posted = {}
     image_posts_of = {}
@@ -294,10 +285,6 @@ def features():
     rows = []
     for row in index:
         posted, account = int(row["created_utc"]), row["author"]
-        hidden = set()   # the post's own pair: never used to describe the post
-        if row["pair_id"]:
-            hidden = {pairs[row["pair_id"]]["img_a"], pairs[row["pair_id"]]["img_b"]}
-
         history_file = HISTORIES / f"{account}.jsonl"
         history = read_jsonl(history_file) if history_file.exists() else []
         history = [record for record in history
@@ -308,18 +295,10 @@ def features():
         earliest = min((record["created_utc"] for record in history), default=posted)
         days_observed = (posted - earliest) / DAY
 
-        # Earlier image posts by this account inside our collection, minus anything carrying the pair's images.
+        # Earlier image posts by this account within the same 180-day window.
         earlier_image_posts = [post for post in image_posts_of.get(account, [])
-                               if int(post["created_utc"]) < posted and post["img"] not in hidden
+                               if posted - HISTORY_DAYS * DAY <= int(post["created_utc"]) < posted
                                and post["post_id"] != row["post_id"]]
-
-        def seen_before(post, kinds):
-            """Whether this post's picture had appeared earlier, as the same file or as a related image."""
-            post_time = int(post["created_utc"])
-            if "repost" in kinds and first_posted.get(post["img"], post_time) < post_time:
-                return True
-            return any(kind in kinds and other not in hidden and first_posted.get(other, post_time) < post_time
-                       for other, kind in related_images.get(post["img"], ()))
 
         def share(items, test):
             return round(sum(test(item) for item in items) / len(items), 4) if items else 0
@@ -336,8 +315,8 @@ def features():
             "days_observed": round(days_observed, 2),
             "posts_per_day": round(len(earlier_posts) / max(days_observed, 1), 4),
             "n_prior_pool_posts": len(earlier_image_posts),
-            "prior_repost_share": share(earlier_image_posts, lambda post: seen_before(post, {"repost"})),
-            "prior_variant_share": share(earlier_image_posts, lambda post: seen_before(post, {"edit"})),
+            "prior_repost_share": share(earlier_image_posts, lambda post: first_posted.get(post["img"], int(post["created_utc"])) < int(post["created_utc"])),
+            "prior_variant_share": 0,  # legacy column; excluded from primary models
             "history_capped": int(any(record.get("truncated") for record in history)),
             **position.get(account, {}),
         })

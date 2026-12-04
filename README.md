@@ -14,7 +14,9 @@ manipulated images apart, on its own and together with a forensic detector.
 
 No existing dataset joins verified image edits with the accounts that posted them, so we built one from Reddit.
 
-## Results (class run, 1 December 2026)
+## Historical results (class run, 1 December 2026)
+
+**These are archived, not corrected results.** The old fusion procedure and retrospective graph features cannot support the original posting-time conclusions without rerunning the evaluation.
 
 1,986 posts from 1,971 accounts: 99 manipulated posts confirmed by a person, 105 posts carrying the unedited
 originals, and 1,782 ordinary posts from the same communities. AUROC with 95% bootstrap intervals (0.5 is chance):
@@ -51,8 +53,7 @@ each one.
 6. **Social context** (`graph.py`). Each account's posts and comments in the 180 days before its post, a graph of
    users, posts, communities and images (604,938 nodes, 1,470,279 links), and the features read from it.
 7. **RIFT baseline** (`rift/`). RIFT's GCN and GraphSAGE networks (Joshi, 2025), on RIFT's own graph and on ours.
-8. **Models** (`modeling.ipynb`). Every model on the same five grouped folds: posts by one account, and posts of one
-   picture, never sit on both sides of a split.
+8. **Models** (`modeling.ipynb`). Primary models use nested grouped evaluation. Global graph and RIFT baselines are included by default as retrospective comparisons.
 
 ## Repository
 
@@ -101,6 +102,51 @@ H100 GPU and at most three CPUs: every job asks for 2 CPUs, and the scripts in `
 The GPU nodes have no internet, so model weights (DINOv2, Qwen3-VL-32B, BERT, CLIP) are copied to `models/` once,
 and TruFor is cloned into `tools/TruFor` as `detect.py` describes.
 
+## Corrected evaluation (existing HPC data)
+
+Keep the original collection, detector and Slurm scripts. Work in a separate clone or branch; do not overwrite a teammate's working files. The original `jobs/finish.sh` is a legacy full-run workflow; for the corrected evaluation use the explicit steps below. All paths are relative to the repository root unless stated otherwise.
+
+1. Confirm `data/index.csv` is the full labeled cohort, `data/posts/image_posts.csv`, `data/histories/` and `data/pairs/diff.csv` exist, and account history caches cover the target windows. Regenerate affected features (not raw detector scores):
+
+   ```bash
+   .venv/bin/python graph.py features
+   ```
+
+   The strict history model uses nine columns: seven basic history measures, prior pool post count and exact-image prior repost share. The legacy variant column is zero and excluded. Global graph columns are retained for the original baseline comparisons. Check history archive caps, stale histories and coverage before interpreting results.
+
+2. Reuse existing raw image scores if coverage, checkpoint and preprocessing are unchanged. TruFor scores are `results/m0_scores.csv`; FLAME scores are `cv_work/results/flame_scores.csv`. If missing, follow `detect.py` and `cv_work/README.md`, inspect the existing Slurm scripts for HPC paths and environments, and submit the appropriate detector job. FLAME requires its separately installed upstream checkout, checkpoint and Conda environment; use the saved version, patch and requirements in `cv_work/`.
+
+3. Run the primary nine-model evaluation on CPU (or omit `--flame` for TruFor only):
+
+   ```bash
+   .venv/bin/python -u cv_work/cv_eval.py \
+     --features data/features.csv \
+     --pairs data/pairs/diff.csv \
+     --trufor results/m0_scores.csv \
+     --flame cv_work/results/flame_scores.csv \
+     --out results/strict_cv --bootstrap 1000
+   ```
+
+   Missing scores fail by default. The evaluator groups account, image, matched pair and known related-image links before splitting; it fits calibration and fusion inside the training folds and resamples connected groups for paired bootstrap. If there are insufficient independent positive groups, stop rather than weaken grouping. The outputs are `summary.csv`, `predictions.csv`, `paired_bootstrap.csv`, `roc.png` and `pr.png` under `results/strict_cv/`. These are the primary results; old aggregate CSVs and `cv_work/README.md` describe the historical run. Do not use `mozar_finalize.py` unchanged for the new output directory (it targets the old run).
+
+4. Run the modeling notebook for the original history, graph, GCN, GraphSAGE and RIFT baseline comparisons, with corrected splitting, score validation, and nested history fusion. If graph tables or RIFT features are missing, generate them first using the existing commands (RIFT extraction requires its original dependencies and images):
+
+   ```bash
+   .venv/bin/python graph.py graph features
+   .venv/bin/python graph.py rift
+   ```
+
+   Then execute the notebook:
+
+   ```bash
+   .venv/bin/python -m jupyter nbconvert --to notebook --execute modeling.ipynb \
+     --output modeling_corrected_run.ipynb --output-dir results --ExecutePreprocessor.timeout=-1
+   ```
+
+   It keeps the original history model comparisons and writes `results/notebook_corrected/`. These models have different tuning from `cv_eval.py`; do not mix their scores in one paired comparison. `RUN_RETROSPECTIVE = True` by default: graph position, history + graph, GCN and GraphSAGE on our graph, and GCN and GraphSAGE on RIFT inputs are retained as baseline comparisons when required artifacts and adequate groups are available. Set it to `False` for a history-only notebook run. These baselines use retrospective information and are not strict posting-time predictors. Graph/GNN late-fusion results from the original protocol remain historical; they are not regenerated by the corrected notebook because the original fusion procedure can leak labels. The primary nested fusion results use detector scores and account history. The tiny sample cannot validate nested CV.
+
+5. Review full-data results, update the paper and aggregate tables, and keep per-post predictions and raw data private. No corrected full-cohort metrics have been established by the source-only audit.
+
 ## Data and privacy
 
 - Posts flagged as adult are skipped and their images are never downloaded.
@@ -119,8 +165,7 @@ AI tools were used in this project, and we disclose how:
   is marked as such in the file.
 - **Running the jobs.** Claude was also used to help run and monitor the jobs on the cluster.
 
-All code was reviewed and audited by Mohammed Ansari, and the pipeline and results were validated and tested by
-Mohammed Ansari and Lazar Cankovic.
+The original project was reviewed by the team. The corrected evaluation requires full-data validation by both authors.
 
 ## References
 
