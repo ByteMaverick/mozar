@@ -1,0 +1,5 @@
+model,AUROC,low,high,avg_precision,protocol
+Image only (TruFor),0.696,0.634,0.758,0.157,posting-time
+History,0.595,0.539,0.648,0.069,posting-time
+Image + history,0.707,0.646,0.767,0.177,posting-time
+posts,1986.0,99.0,,0.05,
