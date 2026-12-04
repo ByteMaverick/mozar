@@ -1,0 +1,37 @@
+diff --git a/FLAME/test.py b/FLAME/test.py
+index 5c2097f..cf5705c 100755
+--- a/FLAME/test.py
++++ b/FLAME/test.py
+@@ -140,9 +140,21 @@ def load_and_initialize_model(
+         sam_config=sam_config_file,
+         sam_checkpoint=sam_checkpoint,
+         prompt_dim=model_config['prompt_dim'],
++        output_resolution=(
++            config['training_config'].get('img_size', 512),
++            config['training_config'].get('img_size', 512),
++        ),
+         downscale=model_config['downscale'],
+         train_sam_iou=model_config.get('train_sam_iou', True),
+         dropout_rate=model_config['dropout_rate'],
++        sam_backend=model_config.get('sam_backend', 'sam2'),
++        lad_tau=model_config.get('lad_tau', 0.004),
++        lad_multi_taus=model_config.get('lad_multi_taus'),
++        forensic_operator=model_config.get('forensic_operator', 'lad'),
++        adapter_residual_scale=model_config.get('adapter_residual_scale', 1.0),
++        adapter_type=model_config.get('adapter_type', 'shared'),
++        mask_compressor_kernel_size=model_config.get('mask_compressor_kernel_size', 3),
++        mask_compressor_output=model_config.get('mask_compressor_output', 'logits'),
+         use_detection_probe=use_detection_probe,
+     ).to(device)
+     
+@@ -257,10 +269,7 @@ def load_sample_from_dataset(
+             root_dir=temp_dir,
+             img_size=img_size,
+             allow_multiple_targets=False,
+-            contrastive_blur=contrastive_blur,
+             is_training=False,  # Use validation mode (center crop)
+-            perturbation_type=perturbation_type,
+-            perturbation_intensity=perturbation_intensity,
+             authentic_ratio=0.0,
+             authentic_source_dir=None,
+         )
