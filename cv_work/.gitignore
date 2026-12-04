@@ -1,0 +1,37 @@
+# Python environments
+flame_env/
+.venv/
+venv/
+
+# External repositories
+FLAME/
+
+# Model weights
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime outputs
+logs/
+*.log
+*.out
+*.err
+localization/
+results_both/
+submission_assets/
+
+# Sensitive local configuration
+.env
+.env.*
+*.pem
+*.key
+
+# Individual predictions
+predictions.csv
+flame_scores.csv
