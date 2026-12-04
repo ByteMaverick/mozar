@@ -9,9 +9,9 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import make_pipeline
 from sklearn.metrics import roc_auc_score, average_precision_score
 
-HIST = ['n_posts','n_comments','n_subreddits','subreddit_entropy','share_image_posts','days_observed','posts_per_day','n_prior_pool_posts','prior_repost_share','prior_variant_share']
+HIST = ['n_posts','n_comments','n_subreddits','subreddit_entropy','share_image_posts','days_observed','posts_per_day','n_prior_pool_posts','prior_repost_share']
 
-def groups(df):
+def groups(df, image_links=()):
     parent = {}
     def root(x):
         parent.setdefault(x,x)
@@ -22,6 +22,8 @@ def groups(df):
         keys=['a:'+str(r.author),'i:'+str(r.img)]
         if pd.notna(r.pair_id) and str(r.pair_id).strip(): keys.append('p:'+str(r.pair_id))
         for k in keys[1:]: parent[root(k)]=root(keys[0])
+    for a,b in image_links:
+        parent[root("i:"+str(a))]=root("i:"+str(b))
     return np.array([root('a:'+str(a)) for a in df.author])
 
 def splits(y,g,k):
@@ -75,19 +77,24 @@ def bootstrap(y,g,out,comparisons,n=1000):
     return pd.DataFrame(rows)
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--features',default='data/features.csv'); p.add_argument('--trufor',default='results/m0_scores.csv'); p.add_argument('--flame'); p.add_argument('--out',default='results/cv_final'); p.add_argument('--bootstrap',type=int,default=1000); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument('--features',default='data/features.csv'); p.add_argument('--trufor',default='results/m0_scores.csv'); p.add_argument('--flame'); p.add_argument('--out',default='results/strict_cv'); p.add_argument('--bootstrap',type=int,default=1000); p.add_argument('--pairs',required=True,help='Full diff.csv for related-image grouping'); p.add_argument('--allow-missing',action='store_true'); a=p.parse_args()
     df=pd.read_csv(a.features,dtype={'pair_id':str}); assert df.post_id.is_unique
     if df[['author','img','label']].isna().any().any(): raise ValueError('Missing grouping/label data')
     if not set(df.label)<= {'manipulated','authentic_matched','authentic_fresh','authentic_ordinary','authentic'}: raise ValueError(f'Unexpected labels: {df.label.unique()}')
     detectors=['trufor']+(['flame'] if a.flame else []); total=len(df)
     # Compute connected components before filtering, retaining transitive links through missing scores.
-    df['original_group']=groups(df)
+    pairs=pd.read_csv(a.pairs)
+    links=pairs.loc[pairs.kind.isin(['repost','edit','caption']),['img_a','img_b']].dropna()
+    df['original_group']=groups(df,links.itertuples(index=False,name=None))
     for n,path in [('trufor',a.trufor),('flame',a.flame)]:
         if not path: continue
-        s=pd.read_csv(path)[['img','score']]; assert s.img.is_unique
+        s=pd.read_csv(path)[['img','score']].drop_duplicates()
+        if not s.img.is_unique: raise ValueError(f'Conflicting duplicate {n} scores')
         if not s.score.between(0,1).all(): raise ValueError(f'Invalid {n} scores')
         df=df.merge(s.rename(columns={'score':n}),on='img',how='left',validate='many_to_one')
     df=df.dropna(subset=detectors).reset_index(drop=True)
+    if len(df)!=total and not a.allow_missing: raise ValueError(f'Missing detector scores: {total-len(df)} posts')
+    if a.bootstrap<1: raise ValueError('Bootstrap draws must be positive')
     print(f'Complete-case cohort: {len(df)}/{total} posts; labels: {df.label.value_counts().to_dict()}')
     # Preserve original connected components by using an equivalent grouping author key internally.
     work=df.copy(); work['author']=work.original_group
